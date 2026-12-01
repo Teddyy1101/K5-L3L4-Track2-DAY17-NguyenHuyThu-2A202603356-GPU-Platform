@@ -1,4 +1,4 @@
-# CP3 · Matrix song song và scaling W1
+# S2 · Matrix song song, sharding và autoscaling
 
 ## Dự đoán và cách đo
 
@@ -45,4 +45,28 @@ Với `S(n) = 1 / (s + (1 − s)/n)`, fit bình phương tối thiểu trên th�
 
 Trong phép đo thực tế, tăng từ 4 lên 8 process chỉ giảm thời gian khoảng 0,077 s và hiệu suất giảm từ 51,8% xuống 27,7%. `s` gộp ảnh hưởng của phần chạy tuần tự và chi phí quản lý process trong phép đo. Các sai lệch giữa cột đo và cột mô hình cho thấy một hệ số duy nhất chỉ mô tả gần đúng cấu hình này.
 
-Dự đoán, thay đổi code và bản phân tích có hỗ trợ AI. Hai JSON bằng chứng được tạo từ lệnh lab chạy trên laptop.
+## CP4 · Sharding
+
+Lượt quan sát starter có 3.309 kiện xử lý đúng một lần, 1.772 kiện trùng và 919 kiện mất. Imbalance là 2,84×. Khóa theo depot gom nhiều kiện cùng kho vào một shard. `hash()` của chuỗi có thể nhận giá trị khác nhau giữa các process `spawn`, nên các worker có thể bất đồng về nơi xử lý cùng một kiện.
+
+Khóa mới dùng toàn bộ mã kiện. `BLAKE2b` trên chuỗi UTF-8 cho cùng digest giữa các process, rồi modulo số worker để chọn rank. Với 4 worker, phân bố sau sửa là **1.525 / 1.447 / 1.481 / 1.547** kiện. Cả **6.000/6.000** kiện được xử lý đúng một lần. Imbalance là `1.547 / 1.500 = 1,0313×`, đạt giới hạn 1,25×. [Code sharding](../../lab/s2/shard.py) · [Kết quả cuối](../../results/s2/shard.json)
+
+## CP4 · Policy CPU và policy queue
+
+Hai lượt mô phỏng dùng cùng trace seed **1802**, cùng công suất **8 tác vụ/s/worker** và cold start **0,192866 s** từ S1. Mỗi policy xử lý đủ **2.181 tác vụ**. Simulator tính chi phí bằng `worker_seconds + 0,2 × late_task_seconds`, với SLO chờ 2 s. [Cold start từ S1](../../results/s1.json) · [Simulator](../../lab/s2/sim.py)
+
+| Chỉ số | CPU | Queue |
+| --- | ---: | ---: |
+| p95 thời gian chờ (s) | 190 | 2 |
+| Tỷ lệ chờ quá 2 s | 95,51% | 0% |
+| Hàng đợi cao nhất (tác vụ) | 1.579 | 122 |
+| Worker Ready cao nhất | 1 | 10 |
+| Worker-giây | 275 | 480 |
+| Tác vụ-giây chờ quá SLO | 202.095 | 0 |
+| Chi phí mô phỏng | 40.694 | 480 |
+
+Khi một worker IO-bound chạy hết tải trong simulator, CPU đạt khoảng 15%, dưới mục tiêu 60% của policy CPU. Policy này giữ 1 worker ngay cả khi hàng đợi tăng. Policy queue ước lượng tải đến từ công suất Ready và tốc độ tăng hàng đợi. Nó dự báo lượng việc còn chờ sau cold start, tính worker đang khởi động vào số đã yêu cầu và chỉ tính một phần công suất của chúng cho giai đoạn dự báo. Khi hàng đợi rỗng đủ lâu và worker đã Ready, policy giảm dần số worker để tránh vừa giảm đã phải khởi động lại. [Policy](../../lab/s2/policy.py)
+
+Policy queue dùng thêm **205 worker-giây**, đồng thời giảm **98,82% chi phí mô phỏng** do loại bỏ thời gian chờ quá SLO trong trace này. Trên 20 seed bổ sung và sáu mức cold start từ 0,193 đến 60 s, policy phục vụ đủ tác vụ và giảm chi phí so với CPU ở mọi kịch bản đã kiểm. Với cold start 40 s, p95 chờ của policy queue trên tập đó vẫn có median 32 s. Khi tải tăng nhanh và startup dài, cần giữ công suất Ready hoặc khởi động trước tải. [Kết quả CPU](../../results/s2/autoscale_cpu_sim.json) · [Kết quả queue](../../results/s2/autoscale_queue_sim.json) · [Tổng hợp S2](../../results/s2.json)
+
+Dự đoán, thay đổi code và bản phân tích có hỗ trợ AI. Các JSON bằng chứng được tạo từ lệnh lab chạy trên laptop.
