@@ -1,0 +1,73 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: logix
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: parcel-gpu-quota
+  namespace: logix
+spec:
+  hard:
+    requests.nvidia.com/gpu: "3"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: parcel-inference
+  namespace: logix
+spec:
+  selector:
+    matchLabels:
+      app: parcel-inference
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 0
+      maxUnavailable: 1
+  template:
+    metadata:
+      labels:
+        app: parcel-inference
+    spec:
+      nodeSelector:
+        gpu-class: t4
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector:
+            matchLabels:
+              app: parcel-inference
+      containers:
+        - name: classifier
+          image: registry.example.com/logix/parcel-inference:resnet18-v1
+          ports:
+            - name: http
+              containerPort: 8080
+          env:
+            - name: MODEL_PATH
+              value: /opt/models/parcel-resnet18.pt
+            - name: MAX_BATCH_SIZE
+              value: "32"
+          resources:
+            requests:
+              cpu: "2"
+              memory: 4Gi
+            limits:
+              memory: 8Gi
+              nvidia.com/gpu: 1
+          startupProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 2
+            failureThreshold: 30
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 2
+            timeoutSeconds: 1
+            failureThreshold: 2

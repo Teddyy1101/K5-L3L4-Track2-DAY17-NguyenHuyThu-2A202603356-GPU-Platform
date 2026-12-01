@@ -1,0 +1,10 @@
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: parcel-inference
+  namespace: logix
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app: parcel-inference

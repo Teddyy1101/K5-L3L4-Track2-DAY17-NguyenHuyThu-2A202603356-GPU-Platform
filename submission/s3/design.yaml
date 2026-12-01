@@ -1,0 +1,63 @@
+app:
+  name: LogiX-VN Parcel Classifier
+  one_line: Phân loại ảnh kiện hàng cho các trạm phân loại của LogiX-VN giả định.
+load:
+  peak_rps: 2400
+  peak_to_avg: 4
+  slo_p95_ms: 100
+  assumption_why: >-
+    Mô phỏng mở từ một camera lên 100 camera, mỗi camera gửi tới 24 ảnh mỗi giây ở cao điểm.
+    Một ngày giả định có 4 giờ ở 2400 request/s và 20 giờ ở 240 request/s, trung bình 600 request/s.
+    Mục tiêu p95 đo từ gateway khu vực tới khi trả kết quả phân loại.
+tiers:
+  - name: parcel-gateway
+    kind: Deployment
+    bound: cpu
+    load_share: 1.0
+    per_replica_rps: 600
+    target_util: 0.75
+    replicas_peak: 6
+    replicas_min: 2
+    latency_s: 0.02
+    in_flight: 48
+    cold_start_s: 2
+    scale_signal: concurrency
+    gpu: {type: none, per_replica: 0, sharing: none}
+  - name: parcel-inference
+    kind: Deployment
+    bound: gpu
+    load_share: 1.0
+    per_replica_rps: 1500
+    target_util: 0.70
+    replicas_peak: 3
+    replicas_min: 2
+    latency_s: 0.02
+    in_flight: 48
+    cold_start_s: 5
+    scale_signal: queue_depth
+    gpu: {type: NVIDIA T4, per_replica: 1, sharing: dedicated}
+evidence:
+  from_s1:
+    X_gpu_img_s: 2321.409746453636
+    T_cold_s: 0.1928662870000153
+  from_s2:
+    queue_policy_p95_wait_s: 2
+    cpu_policy_p95_wait_s: 190
+cost:
+  gpu_hour_usd: 0.35
+  gpu_hours_per_day_min: 48
+  gpu_hours_per_day_peak: 72
+  usd_per_1k_requests: 0.0003510802469135802
+failure_modes:
+  - what: Ảnh bị chói hoặc mờ từ một camera làm tăng số nhãn thiếu tin cậy.
+    detect: Tỷ lệ ảnh lỗi hoặc độ tin cậy thấp vượt 5% trong 5 phút theo từng camera.
+    respond: Chuyển kiện cần kiểm tra thủ công, yêu cầu chụp lại và hiệu chỉnh camera.
+  - what: Burst ảnh từ các băng chuyền làm hàng đợi inference vượt ngân sách chờ.
+    detect: p95 tuổi hàng đợi vượt 20 ms hoặc admission bị từ chối do queue đầy.
+    respond: Giảm ảnh lặp, trả trạng thái quá tải cho ảnh hết hạn và giữ ba GPU Ready cho ca cao điểm.
+  - what: Phiên bản model mới không load hoặc warmup được trên GPU T4.
+    detect: Probe readiness thất bại, thời gian từ Pod start đến Ready vượt 5 s hoặc có lỗi CUDA khi warmup.
+    respond: Dừng rollout, giữ các replica cũ đang Ready và quay về image đã kiểm tra trên T4.
+  - what: Một node T4 mất thiết bị hoặc bị gián đoạn trong ca cao điểm.
+    detect: Số pod Ready dưới ba trong ca cao điểm hoặc có sự kiện GPU node không khả dụng.
+    respond: Chuyển lưu lượng sang pod Ready, giới hạn ảnh nhận theo công suất còn lại và chuyển kiện thiếu kết quả sang làn thủ công.
